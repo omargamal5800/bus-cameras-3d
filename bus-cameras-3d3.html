@@ -107,6 +107,30 @@ table.sum th{font-size:12px;color:var(--mut);font-weight:600}
  .btn{padding:8px 11px;font-size:13px}
  #pres{max-height:56vh;overflow:auto}
 }
+/* ---- وضع التعديل ---- */
+#editor{display:none}
+.ed-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
+.ed-f{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--mut);min-width:0}
+.ed-f input,.ed-name{width:100%;background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:8px;padding:5px 6px;color:var(--txt);font:inherit;font-size:13px;min-width:0}
+.ed-f input:focus,.ed-name:focus{outline:none;border-color:var(--acc)}
+.ed-name{flex:1;font-weight:600}
+.ed-note{grid-column:span 2;font-size:11px;color:var(--mut);align-self:end;line-height:1.5}
+.ed-sub{font-size:11.5px;color:var(--c,var(--acc));font-weight:700;margin:8px 0 4px}
+.ed-tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ed-tools .btn{padding:6px 10px;font-size:12px}
+.ed-help{font-size:11.5px;margin-top:8px}
+.pin.tgt{width:24px;height:24px;font-size:12px;background:#0ea5e9;--c:#0ea5e9}
+body.editing .pin{cursor:grab;touch-action:none}
+body.editing .pin:active{cursor:grabbing}
+body.pres #btnEdit{display:none}
+.wire-list{max-height:150px;overflow:auto;margin-bottom:6px}
+.wire-row{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;padding:2px 6px;border-radius:8px}
+.wire-row.hl{background:rgba(56,189,248,.14)}
+.wire-row .btn{padding:1px 8px;font-size:12px}
+.ed-sel{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:8px;padding:5px 6px;color:var(--txt);font:inherit;font-size:12.5px;min-width:0;flex:1}
+.ed-sel option{background:#0d1526}
+.ed-row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.btn.danger{border-color:#f87171;color:#fca5a5}
 </style>
 </head>
 <body>
@@ -115,10 +139,11 @@ table.sum th{font-size:12px;color:var(--mut);font-weight:600}
 
 <header id="top">
   <div class="brand"><div class="logo">🚌</div>
-    <div><h1>حل كاميرات المراقبة داخل الباص</h1><p>عرض ثلاثي الأبعاد لأماكن التركيب · 10 كاميرات + وحدة تسجيل MDVR</p></div>
+    <div><h1>حل كاميرات المراقبة داخل الباص</h1><p>عرض ثلاثي الأبعاد لأماكن التركيب · <span id="camCount">10</span> كاميرات + وحدة تسجيل MDVR</p></div>
   </div>
   <div class="actions">
     <button id="btnPres" class="btn primary">▶ وضع العرض التقديمي</button>
+    <button id="btnEdit" class="btn">✏️ وضع التعديل</button>
     <button id="btnShot" class="btn">📷 حفظ لقطة</button>
     <button id="btnFull" class="btn">⛶ ملء الشاشة</button>
     <button id="btnExit" class="btn ghost" style="display:none">✕ خروج من العرض</button>
@@ -129,6 +154,7 @@ table.sum th{font-size:12px;color:var(--mut);font-weight:600}
   <div class="sec"><div class="chips" id="chips"></div></div>
   <div class="sec"><h3>مواقع التركيب (اضغط للتفاصيل)</h3><div id="list"></div></div>
   <div class="sec" id="detail"></div>
+  <div class="sec" id="editor"></div>
   <div class="sec"><h3>خيارات العرض</h3><div id="opts"></div></div>
 </aside>
 
@@ -1338,6 +1364,54 @@ var DVR={id:'dvr',cat:'sys',name:'وحدة التسجيل MDVR',en:'Mobile DVR +
 var ITEMS=CAMS.concat([DVR]);
 function getItem(id){for(var i=0;i<ITEMS.length;i++)if(ITEMS[i].id===id)return ITEMS[i];return null;}
 
+/* حفظ/تحميل التعديلات (localStorage) */
+var LS_KEY='busCamLayoutV1';
+CAMS.forEach(function(c){c.uid=c.id;});
+var DEFAULT_UIDS=CAMS.map(function(c){return c.uid;});
+var WIRES=CAMS.map(function(c){return {from:c.uid,to:'dvr',y:2.97};});
+function itemByUid(u){if(u==='dvr')return DVR;for(var i=0;i<CAMS.length;i++)if(CAMS[i].uid===u)return CAMS[i];return null;}
+function snapshot(){
+  var present={};CAMS.forEach(function(c){present[c.uid]=1;});
+  return {v:2,
+    cams:CAMS.map(function(c){return {uid:c.uid,id:c.id,name:c.name,cat:c.cat,style:c.style,inside:!!c.inside,en:c.en,loc:c.loc,purpose:c.purpose,spec:c.spec.slice(),pos:c.pos.slice(),target:c.target.slice(),range:c.range,fov:c.fov};}),
+    removed:DEFAULT_UIDS.filter(function(u){return !present[u];}),
+    wires:WIRES.map(function(w){return {from:w.from,to:w.to,y:w.y};}),
+    dvr:{pos:DVR.pos.slice()}};
+}
+function v3a(a){return (a&&a.length===3&&isFinite(a[0])&&isFinite(a[1])&&isFinite(a[2]))?[+a[0],+a[1],+a[2]]:null;}
+function applyLayout(L){
+  if(!L||!L.cams)return;
+  var rem=L.removed||[];
+  for(var i=CAMS.length-1;i>=0;i--)if(rem.indexOf(CAMS[i].uid)>=0)CAMS.splice(i,1);
+  L.cams.forEach(function(sv){
+    var c=null;CAMS.forEach(function(x){if(x.uid===sv.uid)c=x;});
+    if(!c){
+      if(!(sv.uid>100)||DEFAULT_UIDS.indexOf(sv.uid)>=0)return;
+      c={uid:sv.uid,id:1,cat:(CATS[sv.cat]&&sv.cat!=='sys')?sv.cat:'pax',style:sv.style==='bullet'?'bullet':'dome',inside:!!sv.inside,
+         name:'كاميرا جديدة',en:typeof sv.en==='string'?sv.en:'Added Camera',loc:typeof sv.loc==='string'?sv.loc:'',purpose:typeof sv.purpose==='string'?sv.purpose:'',
+         spec:Array.isArray(sv.spec)?sv.spec.map(String):[],pos:[0,2.8,0],target:[0,1,0],range:5,fov:90};
+      CAMS.push(c);
+    }
+    var p=v3a(sv.pos),t=v3a(sv.target);
+    if(p)c.pos=p;if(t)c.target=t;
+    if(isFinite(sv.range)&&sv.range>0)c.range=+sv.range;
+    if(isFinite(sv.fov)&&sv.fov>=10&&sv.fov<=170)c.fov=+sv.fov;
+    if(typeof sv.name==='string'&&sv.name)c.name=sv.name;
+    if(sv.id>=1&&sv.id<=99)c.id=Math.round(sv.id);
+  });
+  var seen={},dup=false;CAMS.forEach(function(c){if(seen[c.id])dup=true;seen[c.id]=1;});
+  if(dup){CAMS.sort(function(a,b){return a.uid-b.uid;});CAMS.forEach(function(c,i){c.id=i+1;});}
+  if(L.dvr){var d=v3a(L.dvr.pos);if(d)DVR.pos=d;}
+  if(Array.isArray(L.wires)){WIRES=L.wires.map(function(w){return {from:w.from,to:w.to,y:isFinite(w.y)?+w.y:2.97};});}
+  WIRES=WIRES.filter(function(w){return w.from!==w.to&&itemByUid(w.from)&&itemByUid(w.to);});
+  CAMS.sort(function(a,b){return a.id-b.id;});
+  ITEMS.length=0;CAMS.concat([DVR]).forEach(function(x){ITEMS.push(x);});
+}
+var saveT=null;
+function saveLayout(){try{localStorage.setItem(LS_KEY,JSON.stringify(snapshot()));}catch(e){}}
+function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(saveLayout,250);}
+try{var _sv=localStorage.getItem(LS_KEY);if(_sv)applyLayout(JSON.parse(_sv));}catch(e){}
+
 var VIEWS={
   home:{name:'مجسّم',pos:[15.5,8.5,-15.5],tgt:[0,1.4,0],fov:42},
   top:{name:'علوي',pos:[0,25,0.01],tgt:[0,0,0],fov:35},
@@ -1484,7 +1558,7 @@ seat(-0.7,-4.85);person(-0.7,-4.85,drvM);
   for(var z=-4.6;z<=4.8;z+=2.3){var p=new THREE.Mesh(new THREE.CylinderGeometry(0.014,0.014,0.4,6),mat(0x94a3b8));p.position.set(x,2.82,z);bus.add(p);}
 });
 var dvrMesh=box(0.4,0.1,0.3,mat(0x0f172a),DVR.pos[0],DVR.pos[1],DVR.pos[2],bus);
-box(0.05,0.03,0.02,mat(0x22c55e,{emissive:0x22c55e,emissiveIntensity:1}),DVR.pos[0]+0.12,DVR.pos[1]-0.01,DVR.pos[2]+0.16,bus);
+var dvrLed=box(0.05,0.03,0.02,mat(0x22c55e,{emissive:0x22c55e,emissiveIntensity:1}),DVR.pos[0]+0.12,DVR.pos[1]-0.01,DVR.pos[2]+0.16,bus);
 
 /* ---------- الكاميرات ---------- */
 var INTERIOR_CLIP=[
@@ -1542,20 +1616,25 @@ function addPin(item){
   var e=el('button','pin'+(item.id==='dvr'?' dvr':''));
   e.style.setProperty('--c',CATS[item.cat].color);
   e.innerHTML='<b>'+(item.id==='dvr'?'MDVR':item.id)+'</b><span>'+item.name+'</span>';
-  e.addEventListener('click',function(ev){ev.stopPropagation();onPick(item.id);});
+  e.addEventListener('click',function(ev){ev.stopPropagation();if(dragMoved)return;onPick(item.id);});
+  e.addEventListener('pointerdown',function(ev){pinDown(ev,item);});
+  e.addEventListener('pointermove',function(ev){pinMove(ev);});
+  e.addEventListener('pointerup',function(ev){pinUp(ev);});
+  e.addEventListener('pointercancel',function(ev){pinUp(ev);});
   pinsEl.appendChild(e);
   return {el:e,world:new V3(item.pos[0],item.pos[1]+0.05,item.pos[2]),hidden:false};
 }
 
 var camGroup=new THREE.Group();scene.add(camGroup);
-CAMS.forEach(function(c){
+function createCam(c){
   var color=CATS[c.cat].color;
   c.icon=makeIcon(c,color);camGroup.add(c.icon);
   c.cone=makeCone(c,color);camGroup.add(c.cone);
   var sp=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex(color),transparent:true,depthTest:false,depthWrite:false,blending:THREE.AdditiveBlending}));
   sp.position.set(c.pos[0],c.pos[1],c.pos[2]);sp.renderOrder=10;camGroup.add(sp);c.glow=sp;
   c.pinObj=addPin(c);
-});
+}
+CAMS.forEach(createCam);
 (function(){
   var color=CATS.sys.color;
   DVR.icon=new THREE.Group();DVR.icon.position.set(DVR.pos[0],DVR.pos[1],DVR.pos[2]);camGroup.add(DVR.icon);
@@ -1566,14 +1645,18 @@ CAMS.forEach(function(c){
 
 /* كابلات */
 var cables=new THREE.Group();scene.add(cables);
-CAMS.forEach(function(c){
-  var p=c.pos,y=2.97;
-  var pts=[[p[0],p[1],p[2]],[p[0],y,p[2]],[0,y,p[2]],[0,y,-4.45],[DVR.pos[0],y,-4.45],[DVR.pos[0],DVR.pos[1],DVR.pos[2]]]
-    .map(function(a){return new V3(a[0],a[1],a[2]);});
-  var g=new THREE.BufferGeometry().setFromPoints(pts);
-  var l=new THREE.Line(g,new THREE.LineDashedMaterial({color:CATS[c.cat].color,dashSize:0.18,gapSize:0.1,transparent:true,opacity:0.9}));
-  l.computeLineDistances();cables.add(l);
-});
+function buildCables(){
+  while(cables.children.length){var o=cables.children.pop();o.geometry.dispose();o.material.dispose();}
+  WIRES.forEach(function(w){
+    var A=itemByUid(w.from),B=itemByUid(w.to);if(!A||!B)return;
+    var y=w.y||2.97,a=A.pos,b=B.pos;
+    var pts=[[a[0],a[1],a[2]],[a[0],y,a[2]],[0,y,a[2]],[0,y,b[2]],[b[0],y,b[2]],[b[0],b[1],b[2]]].map(function(q){return new V3(q[0],q[1],q[2]);});
+    var col=CATS[(A===DVR?B:A).cat].color;
+    var l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineDashedMaterial({color:col,dashSize:0.18,gapSize:0.1,transparent:true,opacity:0.9}));
+    l.computeLineDistances();cables.add(l);
+  });
+}
+buildCables();
 
 /* ملصقات على الأرض */
 function rr(x,a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath();}
@@ -1590,7 +1673,7 @@ labelSprite('جهة الأبواب ➜','#34d399',3.8,0.7,-1.6);
 /* ====================================================================
    الحالة والواجهة
    ==================================================================== */
-var state={sel:null,soloId:null,cones:true,pins:true,roof:false,pax:true,cables:false,rotate:false,wall:0.35,pres:false,auto:false,cat:{pax:true,door:true,driver:true,ext:true,sys:true}};
+var state={edit:false,sel:null,soloId:null,cones:true,pins:true,roof:false,pax:true,cables:false,rotate:false,wall:0.35,pres:false,auto:false,cat:{pax:true,door:true,driver:true,ext:true,sys:true}};
 
 function refresh(){
   var solo=state.soloId;
@@ -1604,7 +1687,7 @@ function refresh(){
       c.coneLines.material.opacity=strong?0.8:0.22;
       c.icon.scale.setScalar(strong?2.1:1.5);
     }
-    var p=c.pinObj;p.hidden=!on||!state.pins;
+    var p=c.pinObj;p.hidden=!on||!(state.pins||state.edit);
     p.el.classList.toggle('sel',strong);
     p.el.classList.toggle('dim',solo!=null&&solo!==c.id);
   });
@@ -1631,13 +1714,7 @@ function refresh(){
     b.onclick=function(){state.cat[k]=!state.cat[k];refresh();};
     chips.appendChild(b);
   });
-  var list=$('#list');
-  ITEMS.forEach(function(c){
-    var b=el('button','item');b.setAttribute('data-id',c.id);b.style.setProperty('--c',CATS[c.cat].color);
-    b.innerHTML='<span class="bd'+(c.id==='dvr'?' w':'')+'">'+(c.id==='dvr'?'MDVR':c.id)+'</span><span><strong>'+c.name+'</strong><small>'+c.loc.split('،')[0].split('.')[0]+'</small></span>';
-    b.onclick=function(){onPick(c.id);};
-    list.appendChild(b);
-  });
+  buildList();
   var vb=$('#views');
   Object.keys(VIEWS).forEach(function(k){
     var b=el('button','',VIEWS[k].name);b.setAttribute('data-v',k);
@@ -1703,16 +1780,25 @@ function camView(c){
    ==================================================================== */
 function onPick(id){
   if(state.pres){for(var i=0;i<STEPS.length;i++){if(STEPS[i].item&&STEPS[i].item.id===id){goStep(i);return;}}return;}
-  var c=getItem(id);state.sel=id;showDetail(c);refresh();flyTo(camView(c),1.2);markView(null);
+  var c=getItem(id);if(!c)return;state.sel=id;showDetail(c);refresh();if(!state.edit){flyTo(camView(c),1.2);markView(null);}renderEditor();updateTargetMarker();
   var it=document.querySelector('#list .item[data-id="'+id+'"]');if(it&&it.scrollIntoView)it.scrollIntoView({block:'nearest',behavior:'smooth'});
 }
 
-var nPax=CAMS.filter(function(c){return c.cat==='pax';}).length,nDoor=CAMS.filter(function(c){return c.cat==='door';}).length,
-    nExt=CAMS.filter(function(c){return c.cat==='ext';}).length,nDrv=CAMS.filter(function(c){return c.cat==='driver';}).length;
-var STEPS=[{kind:'intro',view:VIEWS.home,rotate:true}];
-CAMS.forEach(function(c){STEPS.push({kind:'cam',item:c,view:camView(c)});});
-STEPS.push({kind:'dvr',item:DVR,view:camView(DVR)});
-STEPS.push({kind:'sum',view:{pos:[19,11,-19],tgt:[0,1.2,0],fov:42},rotate:true});
+var nPax,nDoor,nExt,nDrv;
+function countCats(){
+  function n(k){return CAMS.filter(function(c){return c.cat===k;}).length;}
+  nPax=n('pax');nDoor=n('door');nExt=n('ext');nDrv=n('driver');
+}
+countCats();
+var STEPS;
+function buildSteps(){
+  countCats();
+  STEPS=[{kind:'intro',view:VIEWS.home,rotate:true}];
+  CAMS.forEach(function(c){STEPS.push({kind:'cam',item:c,view:camView(c)});});
+  STEPS.push({kind:'dvr',item:DVR,view:camView(DVR)});
+  STEPS.push({kind:'sum',view:{pos:[19,11,-19],tgt:[0,1.2,0],fov:42},rotate:true});
+}
+buildSteps();
 
 function stepHTML(s,i){
   var head='',n=STEPS.length,cnt='<span class="p-count" dir="ltr">'+(i+1)+' / '+n+'</span>';
@@ -1755,7 +1841,7 @@ function goStep(i){
 function schedule(){clearTimeout(timer);timer=setTimeout(function(){if(stepIdx<STEPS.length-1)goStep(stepIdx+1);else setAuto(false);},9000);}
 function setAuto(on){state.auto=on;clearTimeout(timer);$('#pAuto').textContent=on?'⏸ إيقاف':'▶ تلقائي';if(on)schedule();}
 function enterPres(){
-  state.pres=true;document.body.classList.add('pres');$('#btnExit').style.display='';
+  setEdit(false);buildSteps();state.pres=true;document.body.classList.add('pres');$('#btnExit').style.display='';
   state.cones=true;state.pins=true;
   applyOffset();goStep(0);
 }
@@ -1781,12 +1867,334 @@ window.addEventListener('keydown',function(e){
     else if(k==='Escape')exitPres();
     else if(k==='p'||k==='P')setAuto(!state.auto);
   }else{
+    if(state.edit){
+      var ec=selCam();
+      if(ec){
+        var st=e.shiftKey?0.25:0.05,mv=true;
+        if(k==='ArrowLeft')ec.pos[0]-=st;else if(k==='ArrowRight')ec.pos[0]+=st;
+        else if(k==='ArrowUp')ec.pos[2]-=st;else if(k==='ArrowDown')ec.pos[2]+=st;
+        else if(k==='PageUp')ec.pos[1]+=st;else if(k==='PageDown')ec.pos[1]-=st;else mv=false;
+        if(mv){e.preventDefault();ec.pos[0]=r2(ec.pos[0]);ec.pos[1]=r2(cl(ec.pos[1],0.05,8));ec.pos[2]=r2(ec.pos[2]);onMoved(ec);return;}
+      }
+    }
     if(k==='p'||k==='P')enterPres();
     else if(k>='1'&&k<='9')onPick(+k);
     else if(k==='0')onPick(10);
-    else if(k==='Escape'){state.sel=null;showDetail(null);refresh();}
+    else if(k==='Escape'){state.sel=null;showDetail(null);refresh();renderEditor();updateTargetMarker();}
   }
 });
+
+/* ====================================================================
+   وضع التعديل: تحريك الكاميرات وتغيير أرقامها
+   ==================================================================== */
+var ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),dragPlane=new THREE.Plane(),hitP=new V3();
+var drag=null,dragMoved=false,edIn={};
+var tgtWorld=new V3();
+var tgtEl=el('button','pin tgt','<b>🎯</b><span>اتجاه الرؤية</span>');
+tgtEl.style.setProperty('--c','#0ea5e9');
+pinsEl.appendChild(tgtEl);
+var tgtObj={el:tgtEl,world:tgtWorld,hidden:true};
+var tgtLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(),new V3(0,0,1)]),
+  new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:0.75,depthTest:false}));
+tgtLine.frustumCulled=false;tgtLine.visible=false;tgtLine.renderOrder=9;scene.add(tgtLine);
+
+function r2(v){return Math.round(v*100)/100;}
+function cl(v,a,b){return Math.max(a,Math.min(b,v));}
+function fmt(v){return String(r2(v));}
+function selCam(){return state.sel!=null?getItem(state.sel):null;}
+
+/* قائمة المواقع (تُعاد بناءً عند تغيير الأرقام) */
+function buildList(){
+  var list=$('#list');list.innerHTML='';
+  CAMS.concat([DVR]).forEach(function(c){
+    var b=el('button','item');b.setAttribute('data-id',c.id);b.style.setProperty('--c',CATS[c.cat].color);
+    b.innerHTML='<span class="bd'+(c.id==='dvr'?' w':'')+'">'+(c.id==='dvr'?'MDVR':c.id)+'</span><span><strong>'+c.name+'</strong><small>'+c.loc.split('،')[0].split('.')[0]+'</small></span>';
+    b.onclick=function(){onPick(c.id);};
+    list.appendChild(b);
+  });
+  var cc=$('#camCount');if(cc)cc.textContent=CAMS.length;
+}
+function updatePinLabel(c){c.pinObj.el.innerHTML='<b>'+(c.id==='dvr'?'MDVR':c.id)+'</b><span>'+c.name+'</span>';}
+
+/* ---------- تحديث المجسم بعد أي تعديل ---------- */
+function orient(c){
+  var p=new V3(c.pos[0],c.pos[1],c.pos[2]),t=new V3(c.target[0],c.target[1],c.target[2]);
+  var d=t.clone().sub(p);if(d.lengthSq()<1e-6)d.set(0,-1,0);d.normalize();
+  c.icon.lookAt(p.clone().add(d));
+  c.cone.quaternion.setFromUnitVectors(new V3(0,-1,0),d);
+}
+function rebuildCone(c){
+  camGroup.remove(c.cone);
+  c.cone.traverse(function(o){if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});
+  c.cone=makeCone(c,CATS[c.cat].color);camGroup.add(c.cone);refresh();
+}
+function syncInputs(c){
+  var m={px:c.pos[0],py:c.pos[1],pz:c.pos[2]};
+  if(c.target){m.tx=c.target[0];m.ty=c.target[1];m.tz=c.target[2];}
+  Object.keys(edIn).forEach(function(k){if(m[k]!=null&&document.activeElement!==edIn[k])edIn[k].value=fmt(m[k]);});
+}
+function updateTargetMarker(){
+  var c=selCam(),show=!!(state.edit&&c&&c.target);
+  tgtObj.hidden=!show;tgtLine.visible=show;
+  if(!show)return;
+  tgtWorld.set(c.target[0],c.target[1],c.target[2]);
+  var pa=tgtLine.geometry.attributes.position;
+  pa.setXYZ(0,c.pos[0],c.pos[1],c.pos[2]);pa.setXYZ(1,c.target[0],c.target[1],c.target[2]);pa.needsUpdate=true;
+}
+function onMoved(c){
+  var P=c.pos;
+  if(c===DVR){
+    dvrMesh.position.set(P[0],P[1],P[2]);
+    dvrLed.position.set(P[0]+0.12,P[1]-0.01,P[2]+0.16);
+    DVR.icon.position.set(P[0],P[1],P[2]);DVR.glow.position.set(P[0],P[1],P[2]);
+  }else{
+    c.icon.position.set(P[0],P[1],P[2]);c.glow.position.set(P[0],P[1],P[2]);
+    c.cone.position.set(P[0],P[1],P[2]);
+    orient(c);
+  }
+  c.pinObj.world.set(P[0],P[1]+0.05,P[2]);
+  buildCables();updateTargetMarker();syncInputs(c);scheduleSave();
+}
+function setNumber(c,n){
+  if(n===c.id)return;
+  var old=c.id,other=null;
+  CAMS.forEach(function(x){if(x!==c&&x.id===n)other=x;});
+  if(other)other.id=old;
+  c.id=n;
+  CAMS.sort(function(a,b){return a.id-b.id;});
+  updatePinLabel(c);if(other)updatePinLabel(other);
+  buildList();
+  state.sel=c.id;
+  showDetail(c);refresh();scheduleSave();
+}
+
+/* ---------- السحب بالماوس / اللمس ---------- */
+function setRay(ev){ndc.set(ev.clientX/window.innerWidth*2-1,-(ev.clientY/window.innerHeight)*2+1);ray.setFromCamera(ndc,camera);}
+function hitHoriz(ev,y){setRay(ev);dragPlane.set(new V3(0,1,0),-y);return ray.ray.intersectPlane(dragPlane,hitP)?hitP.clone():null;}
+function hitVert(ev,x,z){
+  setRay(ev);
+  var n=new V3(camera.position.x-x,0,camera.position.z-z);if(n.lengthSq()<1e-6)n.set(0,0,1);n.normalize();
+  dragPlane.setFromNormalAndCoplanarPoint(n,new V3(x,0,z));
+  return ray.ray.intersectPlane(dragPlane,hitP)?hitP.clone():null;
+}
+function startDrag(ev,kind,item){
+  if(!state.edit||state.pres||ev.button>0||!item)return;
+  ev.preventDefault();
+  if(kind==='cam'&&state.sel!==item.id)onPick(item.id);
+  drag={kind:kind,item:item,sx:ev.clientX,sy:ev.clientY,id:ev.pointerId,off:null,offY:null};
+  dragMoved=false;controls.enabled=false;
+  try{ev.currentTarget.setPointerCapture(ev.pointerId);}catch(e){}
+}
+function moveDrag(ev){
+  if(!drag||ev.pointerId!==drag.id)return;
+  if(!dragMoved&&Math.hypot(ev.clientX-drag.sx,ev.clientY-drag.sy)<4)return;
+  dragMoved=true;
+  var a=drag.kind==='cam'?drag.item.pos:drag.item.target,p;
+  if(ev.shiftKey){
+    p=hitVert(ev,a[0],a[2]);
+    if(p){if(drag.offY==null)drag.offY=a[1]-p.y;a[1]=r2(cl(p.y+drag.offY,0.05,8));drag.off=null;}
+  }else{
+    p=hitHoriz(ev,a[1]);
+    if(p){if(!drag.off)drag.off=new V3(a[0]-p.x,0,a[2]-p.z);
+      a[0]=r2(cl(p.x+drag.off.x,-40,40));a[2]=r2(cl(p.z+drag.off.z,-40,40));drag.offY=null;}
+  }
+  if(drag.kind==='cam')onMoved(drag.item);
+  else{orient(drag.item);updateTargetMarker();syncInputs(drag.item);scheduleSave();}
+}
+function endDrag(ev){
+  if(!drag)return;
+  try{ev.currentTarget.releasePointerCapture(drag.id);}catch(e){}
+  drag=null;controls.enabled=true;
+  if(dragMoved)setTimeout(function(){dragMoved=false;},60);
+}
+tgtEl.addEventListener('pointerdown',function(ev){startDrag(ev,'tgt',selCam());});
+tgtEl.addEventListener('pointermove',moveDrag);
+tgtEl.addEventListener('pointerup',endDrag);
+tgtEl.addEventListener('pointercancel',endDrag);
+function pinDown(ev,item){startDrag(ev,'cam',item);}
+function pinMove(ev){moveDrag(ev);}
+function pinUp(ev){endDrag(ev);}
+
+/* ---------- حذف / إضافة كاميرا وأسلاك ---------- */
+function disposeObj(o){o.traverse(function(x){if(x.geometry)x.geometry.dispose();if(x.material){if(x.material.map)x.material.map.dispose();x.material.dispose();}});}
+function deleteCam(c){
+  if(!c||c===DVR)return;
+  [c.icon,c.cone,c.glow].forEach(function(o){camGroup.remove(o);disposeObj(o);});
+  c.pinObj.el.remove();
+  var i=CAMS.indexOf(c);if(i>=0)CAMS.splice(i,1);
+  i=ITEMS.indexOf(c);if(i>=0)ITEMS.splice(i,1);
+  for(var k=WIRES.length-1;k>=0;k--)if(WIRES[k].from===c.uid||WIRES[k].to===c.uid)WIRES.splice(k,1);
+  state.sel=null;state.soloId=null;
+  buildCables();buildList();showDetail(null);refresh();renderEditor();updateTargetMarker();scheduleSave();
+}
+var NEWDEF={
+  pax:{style:'dome',inside:true,pos:[0,2.88,-1.5],target:[0,1.2,-1.5],range:5,fov:100,name:'كاميرا ركاب جديدة'},
+  door:{style:'dome',inside:false,pos:[0.8,2.88,-1],target:[1.3,0.55,-1],range:2.9,fov:110,name:'كاميرا باب جديدة'},
+  driver:{style:'dome',inside:true,pos:[-0.3,2.7,-5.6],target:[-0.7,1.5,-4.95],range:2.2,fov:65,name:'كاميرا سائق جديدة'},
+  ext:{style:'bullet',inside:false,pos:[1.3,2.78,0],target:[6.5,1.6,0],range:6,fov:80,name:'كاميرا خارجية جديدة'}
+};
+function addCam(cat){
+  var d=NEWDEF[cat]||NEWDEF.pax;
+  var uid=100;CAMS.forEach(function(x){uid=Math.max(uid,x.uid);});uid++;
+  var id=1;while(CAMS.some(function(x){return x.id===id;}))id++;
+  if(id>99){alert('الحد الأقصى 99 كاميرا.');return;}
+  var c={uid:uid,id:id,cat:cat,style:d.style,inside:d.inside,name:d.name,en:'Added Camera',
+    pos:d.pos.slice(),target:d.target.slice(),range:d.range,fov:d.fov,
+    loc:'مكان مضاف يدويًا، عدّله بالسحب أو بالأرقام.',purpose:'كاميرا مضافة يدويًا.',spec:[d.style==='bullet'?'Bullet':'Dome','2MP']};
+  CAMS.push(c);CAMS.sort(function(a,b){return a.id-b.id;});ITEMS.push(c);
+  createCam(c);
+  WIRES.push({from:uid,to:'dvr',y:2.97});
+  buildCables();buildList();
+  onPick(c.id);scheduleSave();
+}
+function wireLabel(u){var it=itemByUid(u);return it===DVR?'MDVR':('كاميرا '+it.id);}
+function renderWiresUI(box){
+  box.appendChild(el('div','ed-sub','الأسلاك (كابلات التوصيل)'));
+  var lst=el('div','wire-list'),sc=selCam(),shown=0;
+  WIRES.forEach(function(w){
+    var A=itemByUid(w.from),B=itemByUid(w.to);if(!A||!B)return;shown++;
+    var row=el('div','wire-row'+(sc&&(A===sc||B===sc)?' hl':''));
+    row.appendChild(el('span','',wireLabel(w.from)+' ⟷ '+wireLabel(w.to)));
+    var x=el('button','btn ghost','🗑');x.title='حذف السلك';
+    x.onclick=function(){var i=WIRES.indexOf(w);if(i>=0)WIRES.splice(i,1);buildCables();renderEditor();updateTargetMarker();scheduleSave();};
+    row.appendChild(x);lst.appendChild(row);
+  });
+  if(!shown)lst.appendChild(el('p','hint','لا توجد أسلاك.'));
+  box.appendChild(lst);
+  var r=el('div','ed-row'),s1=el('select','ed-sel'),s2=el('select','ed-sel');
+  [s1,s2].forEach(function(sel,k){
+    CAMS.concat([DVR]).forEach(function(it){
+      var o=el('option','',it===DVR?'MDVR':('كاميرا '+it.id+' · '+it.name));o.value=(it===DVR?'dvr':String(it.uid));sel.appendChild(o);});
+  });
+  s1.value=(sc&&sc!==DVR)?String(sc.uid):(CAMS[0]?String(CAMS[0].uid):'dvr');
+  s2.value='dvr';
+  r.appendChild(s1);r.appendChild(el('span','','⟷'));r.appendChild(s2);box.appendChild(r);
+  var r2b=el('div','ed-tools');
+  var ba=el('button','btn','➕ إضافة سلك'),bd=el('button','btn ghost','↺ أسلاك تلقائية للكل');
+  function pv(v){return v==='dvr'?'dvr':+v;}
+  ba.onclick=function(){
+    var f=pv(s1.value),t=pv(s2.value);
+    if(f===t){alert('اختر نقطتين مختلفتين.');return;}
+    var ex=WIRES.some(function(w){return (w.from===f&&w.to===t)||(w.from===t&&w.to===f);});
+    if(ex){alert('السلك موجود بالفعل.');return;}
+    WIRES.push({from:f,to:t,y:2.97});buildCables();renderEditor();updateTargetMarker();scheduleSave();
+  };
+  bd.onclick=function(){
+    WIRES.length=0;CAMS.forEach(function(c){WIRES.push({from:c.uid,to:'dvr',y:2.97});});
+    buildCables();renderEditor();updateTargetMarker();scheduleSave();
+  };
+  r2b.appendChild(ba);r2b.appendChild(bd);box.appendChild(r2b);
+}
+
+/* ---------- لوحة التعديل ---------- */
+function fld(key,label,val,step,cb){
+  var d=el('label','ed-f','<span>'+label+'</span>');
+  var i=el('input');i.type='number';i.step=step;i.value=fmt(val);i.setAttribute('dir','ltr');
+  i.addEventListener('input',function(){var v=parseFloat(i.value);if(isFinite(v))cb(v);});
+  d.appendChild(i);if(key)edIn[key]=i;return d;
+}
+function edGrid(){return el('div','ed-grid');}
+function renderEditor(){
+  var box=$('#editor');
+  if(!state.edit){box.innerHTML='';return;}
+  box.innerHTML='';edIn={};
+  var c=selCam();
+  box.appendChild(el('h3','','✏️ وضع التعديل'));
+  if(!c){
+    box.appendChild(el('p','hint','اضغط على رقم أي كاميرا فوق المجسم (أو من القائمة) لتحديدها. بعد التحديد: اسحب رقمها لتحريكها، أو اسحب علامة 🎯 لتغيير الاتجاه، أو اكتب القيم بالأرقام.'));
+  }else{
+    var isD=(c===DVR);
+    box.style.setProperty('--c',CATS[c.cat].color);
+    var head=el('div','d-head','<span class="bd'+(isD?' w':'')+'" style="--c:'+CATS[c.cat].color+';width:'+(isD?'auto':'38px')+';height:38px;font-size:16px">'+(isD?'MDVR':c.id)+'</span>');
+    var nm=el('input','ed-name');nm.type='text';nm.value=c.name;
+    nm.addEventListener('change',function(){var v=nm.value.trim();if(!v){nm.value=c.name;return;}c.name=v;updatePinLabel(c);buildList();showDetail(c);refresh();scheduleSave();});
+    head.appendChild(nm);box.appendChild(head);
+
+    if(!isD){
+      var g0=edGrid();
+      var nf=fld(null,'رقم الكاميرا',c.id,1,function(){});
+      var ni=nf.querySelector('input');ni.min=1;ni.max=99;
+      var nf2=ni.cloneNode(true);ni.replaceWith(nf2);
+      nf2.addEventListener('change',function(){
+        var v=Math.round(parseFloat(nf2.value));
+        if(!(v>=1&&v<=99)){nf2.value=c.id;return;}
+        setNumber(c,v);renderEditor();updateTargetMarker();
+      });
+      g0.appendChild(nf);
+      g0.appendChild(el('div','ed-note','لو الرقم مستخدم، الكاميرتين بيبدّلوا أرقامهم.'));
+      box.appendChild(g0);
+    }
+
+    box.appendChild(el('div','ed-sub','مكان الكاميرا (بالمتر)'));
+    var g1=edGrid();
+    g1.appendChild(fld('px','X يمين+ / يسار−',c.pos[0],0.05,function(v){c.pos[0]=v;onMoved(c);}));
+    g1.appendChild(fld('py','Y الارتفاع',c.pos[1],0.05,function(v){c.pos[1]=v;onMoved(c);}));
+    g1.appendChild(fld('pz','Z أمام− / خلف+',c.pos[2],0.05,function(v){c.pos[2]=v;onMoved(c);}));
+    box.appendChild(g1);
+
+    if(!isD){
+      box.appendChild(el('div','ed-sub','نقطة التوجيه (إلى أين تنظر)'));
+      var g2=edGrid();
+      g2.appendChild(fld('tx','X',c.target[0],0.1,function(v){c.target[0]=v;orient(c);updateTargetMarker();scheduleSave();}));
+      g2.appendChild(fld('ty','Y',c.target[1],0.1,function(v){c.target[1]=v;orient(c);updateTargetMarker();scheduleSave();}));
+      g2.appendChild(fld('tz','Z',c.target[2],0.1,function(v){c.target[2]=v;orient(c);updateTargetMarker();scheduleSave();}));
+      box.appendChild(g2);
+      box.appendChild(el('div','ed-sub','العدسة'));
+      var g3=edGrid();
+      g3.appendChild(fld(null,'زاوية الرؤية °',c.fov,1,function(v){if(v>=10&&v<=170){c.fov=v;rebuildCone(c);scheduleSave();}}));
+      g3.appendChild(fld(null,'المدى (م)',c.range,0.5,function(v){if(v>=0.5&&v<=40){c.range=v;rebuildCone(c);scheduleSave();}}));
+      box.appendChild(g3);
+    }
+    var fb=el('button','btn','🔍 تركيز عليها');
+    fb.onclick=function(){flyTo(camView(c),1.0);markView(null);};
+    var row=el('div','ed-tools');row.appendChild(fb);
+    if(!isD){var db=el('button','btn danger','🗑 حذف الكاميرا');
+      db.onclick=function(){if(confirm('حذف كاميرا '+c.id+' (' +c.name+') مع أسلاكها؟'))deleteCam(c);};row.appendChild(db);}
+    box.appendChild(row);
+    box.appendChild(el('p','hint ed-help','سحب الرقم = تحريك على الأرض · <b>Shift + سحب</b> = رفع/خفض · الأسهم = تحريك دقيق (Shift أسرع، PageUp/Down للارتفاع).'));
+  }
+  box.appendChild(el('div','ed-sub','إضافة كاميرا'));
+  var ar=el('div','ed-row'),cs=el('select','ed-sel');
+  [['pax','ركاب'],['door','باب'],['driver','سائق'],['ext','خارجية']].forEach(function(o){var op=el('option','',o[1]);op.value=o[0];cs.appendChild(op);});
+  var ab=el('button','btn','➕ كاميرا جديدة');ab.onclick=function(){addCam(cs.value);};
+  ar.appendChild(cs);ar.appendChild(ab);box.appendChild(ar);
+  renderWiresUI(box);
+  var tools=el('div','ed-tools');
+  var bx=el('button','btn','⬇ تصدير JSON'),bi=el('button','btn','⬆ استيراد'),br=el('button','btn ghost','↺ إعادة للأصل');
+  var fi=el('input');fi.type='file';fi.accept='.json,application/json';fi.style.display='none';
+  bx.onclick=function(){
+    var blob=new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'});
+    var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='bus-cameras-layout.json';a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
+  };
+  bi.onclick=function(){fi.click();};
+  fi.onchange=function(){
+    var f=fi.files&&fi.files[0];if(!f)return;
+    var rd=new FileReader();
+    rd.onload=function(){
+      try{var L=JSON.parse(rd.result);if(!L||!L.cams)throw 0;localStorage.setItem(LS_KEY,JSON.stringify(L));location.reload();}
+      catch(e){alert('ملف غير صالح أو المتصفح لا يسمح بالحفظ.');}
+    };
+    rd.readAsText(f);
+  };
+  br.onclick=function(){
+    if(confirm('إرجاع كل الكاميرات لأماكنها وأرقامها الأصلية؟')){try{localStorage.removeItem(LS_KEY);}catch(e){}location.reload();}
+  };
+  tools.appendChild(bx);tools.appendChild(bi);tools.appendChild(br);tools.appendChild(fi);
+  box.appendChild(tools);
+  box.appendChild(el('p','hint ed-help','التعديلات تُحفظ تلقائياً في هذا المتصفح. استخدم «تصدير» لحفظ نسخة أو نقلها لجهاز آخر.'));
+}
+function setEdit(on){
+  if(on&&state.pres)exitPres();
+  state.edit=on;
+  var b=$('#btnEdit');b.classList.toggle('primary',on);b.innerHTML=on?'✔ إنهاء التعديل':'✏️ وضع التعديل';
+  $('#editor').style.display=on?'block':'none';$('#detail').style.display=on?'none':'';
+  document.body.classList.toggle('editing',on);
+  if(on){state.soloId=null;state.cones=true;state.cables=true;}
+  refresh();renderEditor();updateTargetMarker();
+}
+$('#btnEdit').onclick=function(){setEdit(!state.edit);};
+
 
 /* ====================================================================
    حلقة الرسم
@@ -1802,16 +2210,17 @@ function onResize(){renderer.setSize(window.innerWidth,window.innerHeight);apply
 window.addEventListener('resize',onResize);onResize();
 
 var tmp=new V3();
+function placePin(p,W,H){
+  tmp.copy(p.world).project(camera);
+  var vis=!p.hidden&&tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05;
+  if(!vis){if(!p.off){p.el.style.display='none';p.off=true;}return;}
+  if(p.off){p.el.style.display='';p.off=false;}
+  p.el.style.transform='translate('+((tmp.x*0.5+0.5)*W).toFixed(1)+'px,'+((-tmp.y*0.5+0.5)*H).toFixed(1)+'px) translate(-50%,-50%)';
+}
 function updatePins(){
   var W=window.innerWidth,H=window.innerHeight;
-  ITEMS.forEach(function(c){
-    var p=c.pinObj;
-    tmp.copy(p.world).project(camera);
-    var vis=!p.hidden&&tmp.z<1&&tmp.x>-1.05&&tmp.x<1.05&&tmp.y>-1.05&&tmp.y<1.05;
-    if(!vis){if(!p.off){p.el.style.display='none';p.off=true;}return;}
-    if(p.off){p.el.style.display='';p.off=false;}
-    p.el.style.transform='translate('+((tmp.x*0.5+0.5)*W).toFixed(1)+'px,'+((-tmp.y*0.5+0.5)*H).toFixed(1)+'px) translate(-50%,-50%)';
-  });
+  ITEMS.forEach(function(c){placePin(c.pinObj,W,H);});
+  placePin(tgtObj,W,H);
 }
 var clock=new THREE.Clock();
 function animate(){
